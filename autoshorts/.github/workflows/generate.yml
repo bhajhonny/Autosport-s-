@@ -1,0 +1,112 @@
+name: AutoShorts V2 — 3 visual styles
+
+on:
+  schedule:
+    - cron: "0 4 * * *" # 09:30 India time; creates all three styles
+  workflow_dispatch:
+    inputs:
+      language:
+        description: "Story language"
+        required: true
+        default: "en"
+        type: choice
+        options: [en, hi]
+      style:
+        description: "Which visual styles to render"
+        required: true
+        default: "all"
+        type: choice
+        options: [all, roblox, cartoon, stickman]
+
+permissions:
+  contents: write
+
+jobs:
+  make:
+    name: Render ${{ matrix.style }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        style: [roblox, cartoon, stickman]
+    if: github.event_name != 'workflow_dispatch' || inputs.style == 'all' || inputs.style == matrix.style
+    env:
+      LANGUAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.language || vars.DEFAULT_LANGUAGE || 'en' }}
+      VIDEO_STYLE: ${{ matrix.style }}
+      PYTHONUNBUFFERED: "1"
+      TG_TOKEN: ${{ secrets.TG_TOKEN }}
+      TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-noto-core
+      - name: Install Python dependencies
+        run: pip install kokoro-onnx soundfile numpy requests google-api-python-client google-auth
+      - name: Install browser dependencies
+        run: cd engine && npm install && npx playwright install --with-deps chromium
+      - name: Write unique story
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python pipeline/write_story.py script.json
+      - name: Render ${{ matrix.style }} video
+        run: NODE_PATH=$PWD/engine/node_modules PARALLEL=4 bash pipeline/make_video.sh script.json out-${{ matrix.style }}.mp4
+      - name: Compress for Telegram
+        run: ffmpeg -y -i out-${{ matrix.style }}.mp4 -c:v libx264 -b:v 2200k -preset veryfast -c:a aac -b:a 128k tg-${{ matrix.style }}.mp4
+      - name: Upload video artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: autoshorts-${{ matrix.style }}
+          path: |
+            out-${{ matrix.style }}.mp4
+            script.json
+          retention-days: 3
+      - name: Send to Telegram
+        if: env.TG_TOKEN != '' && env.TG_CHAT_ID != ''
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+        run: |
+          CAP=$(python -c "import json; d=json.load(open('script.json',encoding='utf-8')); print('['+'${{ matrix.style }}'+'] '+d.get('title','AutoShorts V2')+'\\n\\n'+d.get('description',''))")
+          SIZE=$(stat -c%s tg-${{ matrix.style }}.mp4)
+          if [ "$SIZE" -gt 49000000 ]; then echo "Compressed video exceeds Telegram's 50 MB limit"; exit 1; fi
+          curl --fail --silent --show-error -F chat_id="$TG_CHAT_ID" -F document=@tg-${{ matrix.style }}.mp4 --form-string caption="$CAP" "https://api.telegram.org/bot$TG_TOKEN/sendDocument"
+      - name: Upload style history
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: history-${{ matrix.style }}
+          path: |
+            state/past_titles_${{ matrix.style }}.json
+            state/past_concepts_${{ matrix.style }}.json
+          if-no-files-found: ignore
+          retention-days: 1
+
+  save-history:
+    needs: make
+    if: always() && needs.make.result != 'cancelled'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: history-*
+          path: history-download
+          merge-multiple: true
+          if-no-artifact-found: ignore
+      - name: Merge generated title history
+        run: |
+          mkdir -p state
+          find history-download -name 'past_titles_*.json' -exec cp {} state/ \; || true
+          git config user.name "AutoShorts Bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add state
+          git commit -m "Update AutoShorts V2 story history" || true
+          git push
