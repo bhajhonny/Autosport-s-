@@ -29,8 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        style: [roblox, cartoon, stickman]
-    if: github.event_name != 'workflow_dispatch' || inputs.style == 'all' || inputs.style == matrix.style
+        style: ${{ (github.event_name == 'workflow_dispatch' && inputs.style != 'all') && fromJSON(format('["{0}"]', inputs.style)) || fromJSON('["roblox","cartoon","stickman"]') }}
     env:
       LANGUAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.language || vars.DEFAULT_LANGUAGE || 'en' }}
       VIDEO_STYLE: ${{ matrix.style }}
