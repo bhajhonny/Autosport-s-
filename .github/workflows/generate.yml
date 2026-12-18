@@ -149,7 +149,12 @@ jobs:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
         run: |
-          CAP=$(python -c "import json; d=json.load(open('script.json',encoding='utf-8')); print(('['+'${{ matrix.style }}'+'] '+d.get('title','AutoShorts V2')+'\n\n'+d.get('description',''))[:1000])")
+          # Caption ends with exactly one repo line (Repo: bhajhonny/Autosport-s-);
+          # other text is truncated (UTF-16-aware) to Telegram's 1024-char
+          # caption limit, never the repo line. Self-contained inline logic
+          # mirroring pipeline/telegram_caption.py so this workflow works
+          # whether or not that helper has landed on the checked-out branch.
+          CAP=$(python -c "import json; d=json.load(open('script.json',encoding='utf-8')); repo='Repo: bhajhonny/Autosport-s-'; base='['+'${{ matrix.style }}'+'] '+d.get('title','AutoShorts V2')+'\n\n'+d.get('description',''); base='\n'.join(l for l in base.split('\n') if l.strip()!=repo).strip('\n'); body=base.encode('utf-16-le')[:2*(1024-len(repo)-1)].decode('utf-16-le','ignore').rstrip(); print((body+'\n'+repo) if body else repo)")
           SIZE=$(stat -c%s tg-${{ matrix.style }}.mp4)
           if [ "$SIZE" -gt 49000000 ]; then echo "Compressed video exceeds Telegram's 50 MB limit"; exit 1; fi
           curl --fail --silent --show-error -F chat_id="$TG_CHAT_ID" -F document=@tg-${{ matrix.style }}.mp4 --form-string caption="$CAP" "https://api.telegram.org/bot$TG_TOKEN/sendDocument"
