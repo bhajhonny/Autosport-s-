@@ -1,6 +1,7 @@
 @echo off
 setlocal
-REM Paste your free provider keys below. Do not commit real keys to GitHub.
+REM Paste your free provider keys below, after the = (no spaces, no quotes).
+REM Leave a line empty if you do not have that key. Do not commit real keys to GitHub.
 set GROQ_API_KEY=
 set GEMINI_API_KEY=
 REM Choose en or hi. Three styles will be created in this language.
