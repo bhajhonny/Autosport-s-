@@ -8,7 +8,7 @@ on:
       language:
         description: "Story language"
         required: true
-        default: "en"
+        default: "hi"
         type: choice
         options: [en, hi]
       style:
@@ -32,10 +32,11 @@ jobs:
     timeout-minutes: 150
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         style: ${{ (github.event_name == 'workflow_dispatch' && inputs.style != 'all') && fromJSON(format('["{0}"]', inputs.style)) || fromJSON('["roblox","cartoon","stickman"]') }}
     env:
-      LANGUAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.language || vars.DEFAULT_LANGUAGE || 'en' }}
+      LANGUAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.language || vars.DEFAULT_LANGUAGE || 'hi' }}
       VIDEO_STYLE: ${{ matrix.style }}
       PYTHONUNBUFFERED: "1"
       TG_TOKEN: ${{ secrets.TG_TOKEN }}
@@ -58,6 +59,13 @@ jobs:
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+          GEMINI_API_KEY_3: ${{ secrets.GEMINI_API_KEY_3 }}
+          GROQ_API_KEY_2: ${{ secrets.GROQ_API_KEY_2 }}
+          GROQ_API_KEY_3: ${{ secrets.GROQ_API_KEY_3 }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          XAI_API_KEY_2: ${{ secrets.XAI_API_KEY_2 }}
+          XAI_API_KEY_3: ${{ secrets.XAI_API_KEY_3 }}
         run: python pipeline/write_story.py script.json
       - name: Render ${{ matrix.style }} video
         run: NODE_PATH=$PWD/engine/node_modules PARALLEL=4 bash pipeline/make_video.sh script.json out-${{ matrix.style }}.mp4
