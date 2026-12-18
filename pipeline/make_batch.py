@@ -4,10 +4,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PY = sys.executable
 STYLES = ("roblox", "cartoon", "stickman")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from enums import norm_style
 only = os.environ.get("VIDEO_STYLE", "all").strip().lower()
-selected = STYLES if only == "all" else (only,)
-if any(s not in STYLES for s in selected):
-    raise SystemExit("VIDEO_STYLE must be all, roblox, cartoon, or stickman")
+selected = STYLES if only == "all" else (norm_style(only),)
 env = os.environ.copy()
 env.setdefault("LANGUAGE", "en")
 env.setdefault("WORKERS", "2")

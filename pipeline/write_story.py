@@ -7,6 +7,7 @@ retried with exponential backoff + jitter, respecting Retry-After.
 import json, os, re, sys, time, urllib.request, urllib.error, random
 sys.path.insert(0, os.path.dirname(__file__))
 from trends import ideas
+from enums import norm_lang, norm_style, sanitize_script
 
 SPEC = open(os.path.join(os.path.dirname(__file__), "script_format.md"), encoding="utf-8").read()
 def _keys(name):
@@ -142,8 +143,8 @@ TONES = ["funny and fast", "heartwarming", "tense, then a huge relief", "bitters
 NAMES_A = ["Leo", "Maya", "Ravi", "Finn", "Aiko", "Omar", "Ivy", "Sam", "Nia", "Kai"]
 NAMES_HI_A = ["आरव", "रोहन", "कबीर", "अर्जुन", "विहान", "ईशान", "नील", "अयान"]
 NAMES_HI_B = ["मीरा", "सिया", "आन्या", "तारा", "रिया", "जिया", "नैना", "कियारा"]
-LANGUAGE = os.environ.get("LANGUAGE", "en").strip().lower()
-VIDEO_STYLE = os.environ.get("VIDEO_STYLE", "roblox").strip().lower()
+LANGUAGE = norm_lang(os.environ.get("LANGUAGE", "en"))
+VIDEO_STYLE = norm_style(os.environ.get("VIDEO_STYLE", "roblox"))
 STYLE_GUIDES = {
  "roblox": "VISUAL STYLE: Roblox cinematic. Use blocky toy-like humanoid proportions, bold readable silhouettes, detailed voxel-like props, cinematic realistic lighting and camera language.",
  "cartoon": "VISUAL STYLE: expressive 3D cartoon. Design characters with larger heads, rounded silhouettes, readable facial emotions, playful color palettes, soft cinematic lighting and squashy expressive posing. Keep all scenes and character designs consistent with a polished family animation.",
@@ -165,16 +166,12 @@ def validate(s):
     bs = s["beats"]
     assert 28 <= len(bs) <= 90, "need 28-90 beats, got %d" % len(bs)
     for b in bs:
-        assert b["text"].strip() and len(b["text"]) < 150
-        b["voice"] = b.get("voice", "n") if b.get("voice", "n") in ("n", "m", "t") else "n"
-        b["set"] = b.get("set", "square") if b.get("set", "square") in SETS else "square"
-        b["cam"] = b.get("cam", "wide") if b.get("cam", "wide") in CAMS else "wide"
-        if b.get("mood") not in MOODS: b.pop("mood", None)
-        prop = b.get("prop")
-        if not isinstance(prop, str) or prop not in {"phone", "teddy", "book", "bag", "flower", "gift", "balloon", "umbrella", "coin", "none"}: b.pop("prop", None)
-        for t in ([b["tell"]] if isinstance(b.get("tell"), dict) else (b.get("tell") or [])):
-            if t.get("kind") not in KINDS: t["kind"] = "rain"
-        if b.get("ambient") not in ("snow", "leaves", "sparkles", "bubbles"): b.pop("ambient", None)
+        assert isinstance(b, dict) and isinstance(b.get("text"), str) \
+            and b["text"].strip() and len(b["text"]) < 150
+    # Every LLM enum (voice/set/cam/mood/pose/expression/speak/tell/ambient/
+    # prop/fx/flash/sfx/music/amb/hair/style/lang) is normalised with
+    # aliases + safe defaults; invented values never reach the engine.
+    sanitize_script(s)
     # auto-repair: at least 3 locations, no camera used 3 beats in a row
     if len({b["set"] for b in bs}) < 3:
         pool = [x for x in SETS if x != bs[0]["set"]][:2]; n = len(bs)

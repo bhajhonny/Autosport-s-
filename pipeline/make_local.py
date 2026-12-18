@@ -9,8 +9,9 @@ PY = sys.executable
 NODE = shutil.which("node"); FF = shutil.which("ffmpeg")
 assert NODE, "Node.js not found - install it first (see steps)"; assert FF, "ffmpeg not found - install it first (see steps)"
 WORKERS = int(os.environ.get("WORKERS", "2"))
-STYLE = os.environ.get("VIDEO_STYLE", "roblox").strip().lower()
-if STYLE not in ("roblox", "cartoon", "stickman"): raise SystemExit("VIDEO_STYLE must be roblox, cartoon, or stickman")
+sys.path.insert(0, PIPE)
+from enums import norm_style
+STYLE = norm_style(os.environ.get("VIDEO_STYLE", "roblox"))
 
 def run(cmd, cwd=ENG, **kw):
     r = subprocess.run(cmd, cwd=cwd, **kw)

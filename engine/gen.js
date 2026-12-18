@@ -1,4 +1,6 @@
 // Compiles a high-level script (script.json beats) into engine specs.
+import {normAmbient,normCam,normCharacter,normExpr,normFx,normMood,normPose,normProp,normSet,normTellKind} from './enums.js';
+export {normExpr};
 const R=(p,l,fov=50,x={})=>Object.assign({p,l,fov},x);
 const CU=(id,d=3.8,a=0,h=4.3,o={})=>A=>{const s=A[id];if(!s)return R([0,4,10],[0,3,0]);const ry=(s.ry||0)+a;const y=s.y||0;
   return R([s.p[0]+Math.sin(ry)*d,y+h,s.p[1]+Math.cos(ry)*d],[s.p[0],y+(o.ly??3.9),s.p[1]],o.fov??42,{dolly:o.dolly})};
@@ -23,8 +25,8 @@ const HIGH={square:R([0,22,14],[0,2,0],60),class:R([0,12,8],[0,2,-6],60),bed:R([
 const SIDE={square:R([-14,5,14],[0,4,0],54,{p2:[14,5,14],dolly:0}),class:R([8,4.6,-6.5],[0,3.4,-6.5],52),bed:R([-5,4,5],[1,2.6,0],50),street:R([4.5,3.8,-7],[-3,3.6,-9],54),tower:R([-16,5,10],[0,4,0],54,{p2:[16,5,10],dolly:0}),
   forest:R([-14,5,12],[0,4.5,2],54,{p2:[14,5,12],dolly:0}),rooftop:R([-13,4.5,10],[0,5,0],56,{p2:[13,4.5,10],dolly:0}),beach:R([-14,4.5,12],[0,4.5,2],54,{p2:[14,4.5,12],dolly:0})};
 function cam(name,set){
-  switch(name){
-    case 'wide':return WIDE[set];case 'high':return HIGH[set];case 'side':return SIDE[set];
+  switch(normCam(name)){
+    case 'wide':return WIDE[set]||WIDE.square;case 'high':return HIGH[set]||HIGH.square;case 'side':return SIDE[set]||SIDE.square;
     case 'cuA':return CU('kai',3.8,0,4.3,{fov:38});case 'cuB':return CU('mom',3.8,0,4.5,{fov:40,ly:4.0});
     case 'pushA':return CU('kai',4.6,0,4.3,{fov:40,dolly:0.12});case 'pushB':return CU('mom',4.6,0,4.5,{fov:42,ly:4.0,dolly:0.12});
     case 'medA':return CU('kai',7,0.25,3.6,{fov:50,ly:3.8});case 'medB':return CU('mom',7,0.25,3.6,{fov:50,ly:3.8});
@@ -37,36 +39,64 @@ function cam(name,set){
     case 'overB':return CU('mom',2.8,-0.9,3.5,{fov:48,ly:4.2});
     case 'trackA':return CU('kai',6.2,0.2,3.8,{fov:52,dolly:0.22});
     case 'trackB':return CU('mom',6.2,-0.2,3.8,{fov:52,dolly:0.22});
-    default:return WIDE[set];
+    default:return WIDE[set]||WIDE.square;
   }
 }
-const EXPR_OK=new Set(['neutral','smile','grin','nervous','worry','sad','shock','smug','angry','determined','stiff','deadpan','soft','stare']);
-const EXPR_ALIAS={happy:'grin',joy:'grin',excited:'grin',laughing:'grin',pleased:'smile',content:'smile',glad:'smile',proud:'smug',scared:'shock',afraid:'nervous',fear:'nervous',surprised:'shock',surprise:'shock',amazed:'shock',confused:'worry',anxious:'nervous',furious:'angry',mad:'angry',crying:'sad',upset:'sad',tired:'deadpan',bored:'deadpan',serious:'determined',calm:'soft',blank:'neutral',thinking:'stare',curious:'stare'};
-const POSE_OK=new Set(['idle','talk','walk','sit','sit_talk','shrug','point','up','arms_out','cover','cross','wipe','wave','hold','palm','think','lie','bedsit','run']);
-export const normExpr=e=>{const k=String(e??'').trim().toLowerCase();return EXPR_OK.has(k)?k:(EXPR_ALIAS[k]||'neutral')};
-const normPose=p=>POSE_OK.has(p)?p:'idle';
 const FIN={mood:'storm',skyc:1,cdark:true,rain:0.7,threads:1,glow:0.7,crowd:true,shake:0.1};
 export function buildSpec(script){
-  return script.beats.map(b=>{
-    const set=SLOT[b.set]?b.set:'square',sl=SLOT[set],act={};
-    const mk=(w,def)=>{const o=Object.assign({},def||{}),s=sl[w];const pose=normPose(o.pose),e=normExpr(o.e);
-      const ex={};if(o.to)ex.to=o.to;if(o.arms)ex.arms=o.arms;if(o.hx!=null)ex.hx=o.hx;
-      let p=o.p||s[0],ry=o.ry??s[1];
+  const beats=script&&Array.isArray(script.beats)?script.beats:[];
+  return beats.map(raw=>{
+    const b=raw&&typeof raw==='object'?raw:{};
+    const set=normSet(b.set??b.location),sl=SLOT[set],act={};
+    const mk=(w,def)=>{
+      const o=def===true?{}:(def&&typeof def==='object'?def:
+        (typeof def==='string'?{pose:def,e:def}:{})),s=sl[w];
+      const pose=normPose(o.pose),e=normExpr(o.e??o.expression);
+      const ex={};if(Array.isArray(o.to)&&o.to.length===2)ex.to=o.to;
+      if(o.arms&&typeof o.arms==='object')ex.arms=o.arms;
+      if(typeof o.hx==='number')ex.hx=o.hx;
+      let p=Array.isArray(o.p)&&o.p.length===2?o.p:s[0];
+      let ry=typeof o.ry==='number'?o.ry:s[1];
       if(set==='bed'&&w==='A'){if(pose==='lie'){p=[0,1.0];ex.y=2.3}else ex.y=0.8}
       return K(p,ry,pose,e,ex)};
-    act.kai=mk('A',b.A);if(b.B)act.mom=mk('B',b.B===true?{}:b.B);
-    const nm={A:'kai',B:'mom',extras:'extras',all:'extras'};
-    const sp={set,act,cams:cam(b.cam||'wide',set)};
-    if(b.prop&&b.prop!=='none')sp.prop=typeof b.prop==='string'?{kind:b.prop,who:'A'}:b.prop;
-    if(b.speak)sp.speak=nm[b.speak];
-    const cl=[],fxl=[];(b.tell?[].concat(b.tell):[]).forEach(t=>{if(t.kind&&t.kind!=='rain'){fxl.push({kind:t.kind,on:nm[t.who||'A']||'kai',at:t.at??0.6});return}cl.push({on:nm[t.who||'A'],at:t.at??0.8,a:t.a??1,rain:t.rain!==false,dark:t.dark?1:undefined,fl:t.dark?0.5:undefined,only:t.only})});
-    if(b.ambient)fxl.push({kind:b.ambient,on:'scene',at:0});
+    act.kai=mk('A',b.A);if(b.B)act.mom=mk('B',b.B);
+    const nm={A:'kai',B:'mom',extras:'extras',students:'students'};
+    const who=v=>nm[normCharacter(v,'A')]||'kai';
+    const sp={set,act,cams:cam(b.cam??b.camera,set)};
+    const propKind=normProp(typeof b.prop==='string'?b.prop:b.prop?.kind);
+    if(propKind)sp.prop={kind:propKind,
+      who:normCharacter(typeof b.prop==='object'?b.prop.who:null,'A')==='B'?'B':'A'};
+    const speak=normCharacter(b.speak);
+    if(speak==='A'||speak==='B')sp.speak=nm[speak];
+    const cl=[],fxl=[];
+    const tells=b.tell==null?[]:[].concat(b.tell);
+    for(const rawTell of tells){
+      const t=typeof rawTell==='string'?{kind:rawTell}:
+        (rawTell&&typeof rawTell==='object'?rawTell:null);
+      if(!t)continue;
+      const kind=normTellKind(t.kind);
+      const at=typeof t.at==='number'&&Number.isFinite(t.at)?Math.max(0,t.at):null;
+      if(kind!=='rain'){fxl.push({kind,on:who(t.who),at:at??0.6});continue}
+      const dark=t.dark===true||t.dark==='true';
+      cl.push({on:who(t.who),at:at??0.8,
+        a:typeof t.a==='number'?t.a:1,rain:t.rain!==false,
+        dark:dark?1:undefined,fl:dark?0.5:undefined,
+        only:Array.isArray(t.only)?t.only:undefined});
+    }
+    const ambient=normAmbient(b.ambient);
+    if(ambient)fxl.push({kind:ambient,on:'scene',at:0});
     if(fxl.length)sp.fx=fxl;
-    if(b.mood&&['day','dusk','night','rainnight','storm','stormdusk','class'].includes(b.mood))sp.mood=b.mood;
+    const mood=normMood(b.mood);
+    if(mood)sp.mood=mood;
     if(cl.length)sp.cl=cl;
-    if(set==='square'||set==='street'||set==='class')sp.cu=b.cu||[1,1];
+    if(set==='square'||set==='street'||set==='class')
+      sp.cu=Array.isArray(b.cu)&&b.cu.length===2?b.cu:[1,1];
     if(set==='street')sp.rain=1;
-    if(b.fx&&typeof b.fx==='string'||b.fx&&typeof b.fx==='object'){const f=b.fx;if(f==='finale')Object.assign(sp,FIN);else Object.assign(sp,f)}
-    if(b.flash)sp.flash=b.flash;
+    const fx=normFx(b.fx);
+    if(fx==='finale')Object.assign(sp,FIN);
+    else if(fx)Object.assign(sp,fx);
+    const flash=[].concat(b.flash??[])
+      .filter(f=>typeof f==='number'&&Number.isFinite(f)&&f>=0);
+    if(flash.length)sp.flash=flash;
     return sp});
 }

@@ -77,13 +77,47 @@ B = [
  ("Then every umbrella in town closed at once.", "n", "none", "hold", 0.2, [(1.9, "umb_close")]),
  ("And every cloud in the world turned to look at me.", "n", "storm", "epic", 1.6, [(1.6, "boom"), (1.6, "thunder")]),
 ]
-import os
+import os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pipeline"))
+try:
+    from enums import norm_ambience, norm_lang, norm_music, norm_sfx, norm_voice, sanitize_script
+except Exception:  # engine copied without pipeline/: still never crash
+    def _k(v): return v.strip().lower().replace(" ", "_").replace("-", "_") if isinstance(v, str) else ""
+    def norm_voice(v, default="n"): return _k(v) if _k(v) in ("n", "m", "t") else default
+    def norm_ambience(v, default="none"): return _k(v) if _k(v) in ("none", "rain_l", "rain_h", "storm") else default
+    def norm_music(v, default="sunny"): return _k(v) if _k(v) in ("sunny", "quirky", "lull", "tense", "rainy", "warm", "epic", "hold", "none") else default
+    def norm_sfx(v, default=None): return _k(v) if _k(v) in ("drop", "cloudpop", "umb_open", "umb_close", "chime", "whoosh", "scratch", "heartbeat", "thunder", "boom", "riser") else default
+    def norm_lang(v, default="en"): return _k(v) if _k(v) in ("en", "hi") else default
+    def sanitize_script(script): return script
+def _beat_tuple(b):
+    # Tolerate malformed LLM beat fields (non-dict beat, string sfx entries,
+    # non-numeric pad/offset) instead of crashing before any audio renders.
+    if not isinstance(b, dict): b = {"text": str(b)}
+    sfx = []
+    raw = b.get("sfx", [])
+    if isinstance(raw, (str, dict)): raw = [raw]
+    for entry in raw if isinstance(raw, list) else []:
+        if isinstance(entry, str): offset, kind = 0, entry
+        elif isinstance(entry, dict): offset, kind = entry.get("at", entry.get("offset", 0)), entry.get("kind", entry.get("sfx"))
+        elif isinstance(entry, (list, tuple)) and len(entry) >= 2: offset, kind = entry[0], entry[1]
+        elif isinstance(entry, (list, tuple)) and len(entry) == 1: offset, kind = 0, entry[0]
+        else: continue
+        kind = norm_sfx(kind)
+        if kind is None: continue
+        try: offset = max(0.0, float(offset))
+        except (TypeError, ValueError): offset = 0.0
+        sfx.append((offset, kind))
+    try: pad = min(2.0, max(0.0, float(b.get("pad", 0))))
+    except (TypeError, ValueError): pad = 0.0
+    return (str(b.get("text", "")), norm_voice(b.get("voice")),
+            norm_ambience(b.get("amb", b.get("ambience"))),
+            norm_music(b.get("music")), pad, sfx)
 if os.path.exists("script.json"):
-    SCRIPT = json.load(open("script.json"))
-    B = [(b["text"], b.get("voice", "n"), b.get("amb", "none"), b.get("music", "sunny"), b.get("pad", 0), [tuple(x) for x in b.get("sfx", [])]) for b in SCRIPT["beats"]]
+    SCRIPT = sanitize_script(json.load(open("script.json")))
+    B = [_beat_tuple(b) for b in SCRIPT.get("beats", []) if isinstance(b, dict) and str(b.get("text", "")).strip()]
 else:
     SCRIPT = None
-if SCRIPT and SCRIPT.get("lang") == "hi":
+if SCRIPT and norm_lang(SCRIPT.get("lang")) == "hi":
     VOICES = {"n": ("hm_omega", 1.0), "m": ("hf_alpha", 1.0), "t": ("hf_beta", 1.0)}; LANG_CODE = "hi"
 QUOTE_FIX = {  # words spoken by the character voice only (dialogue beats): part of the text after the comma
 }
@@ -99,7 +133,7 @@ for i, (text, v, amb, mus, pad, sfx) in enumerate(B):
         pass
     if i == 19: pass
     # character beats: the narrator says "she said" outside the quote; keep one voice per beat for simplicity
-    vn, sp = VOICES[v]
+    vn, sp = VOICES.get(norm_voice(v), VOICES["n"])
     s, sr = k.create(spoken, voice=vn, speed=sp, lang=LANG_CODE)
     s = np.asarray(s, dtype=np.float64)
     idx = np.where(np.abs(s) > 0.015)[0]
@@ -142,6 +176,7 @@ def tone(f, dur, decay=4.0, harm=((1, 1.0),), att=0.004, g=0.3):
 
 # ------------------------------------------------------------------ sfx
 def sfx(kind):
+    kind = norm_sfx(kind)
     if kind == "drop":
         n = int(0.25 * SR); t_ = np.arange(n) / SR
         return np.sin(2 * np.pi * np.cumsum(1500 - 900 * np.minimum(t_ / 0.08, 1)) / SR) * np.exp(-t_ * 26) * 0.5
@@ -205,7 +240,7 @@ for b in tl:
 amb_level = {"none": 0.0, "rain_l": 0.10, "rain_h": 0.22, "storm": 0.30}
 curve = np.zeros(N)
 for b in tl:
-    curve[int(b["t0"] * SR): int(b["t1"] * SR)] = amb_level[b["amb"]]
+    curve[int(b["t0"] * SR): int(b["t1"] * SR)] = amb_level.get(norm_ambience(b.get("amb")), 0.0)
 curve[int(tl[-1]["t1"] * SR):] = 0.0
 k_ = int(0.5 * SR); curve = np.convolve(curve, np.ones(k_) / k_, mode="same")
 rainn = bp(noise(N), 1200, 9000) * 0.6 + bp(noise(N), 200, 1000) * 0.3
@@ -251,6 +286,7 @@ def ext_track(mood, a, L):
     return y
 
 def render(mood, a, b):
+    mood = norm_music(mood)
     L = b - a; buf = np.zeros(int(L * SR) + SR)
     _e = ext_track(mood, a, L)
     if _e is not None: return _e
@@ -303,6 +339,7 @@ def render(mood, a, b):
     fi = int(min(0.35, L / 3) * SR); buf[:fi] *= np.linspace(0, 1, fi); buf[-fi:] *= np.linspace(1, 0, fi)
     return buf
 for mood, a, b in seg_range(None):
+    mood = norm_music(mood)
     if mood == "none": continue
     place(music, render(mood, a, b), a, 1.0)
 

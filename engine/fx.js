@@ -1,5 +1,6 @@
 // Visual "tell" effects that float around a character: rainbow, hearts, stars, notes, bubbles, coins, marbles, sparkles, leaves, snow
 import {THREE,mat,mesh,sph,clamp,ease,backOut,lerp,mulberry} from './lib.js';
+import {normCharacter,normTellKind} from './enums.js';
 const heart=()=>{const s=new THREE.Shape();s.moveTo(0,-0.5);s.bezierCurveTo(-0.9,0.1,-0.5,0.9,0,0.45);s.bezierCurveTo(0.5,0.9,0.9,0.1,0,-0.5);return s};
 const star=()=>{const s=new THREE.Shape();for(let i=0;i<10;i++){const r=i%2?0.22:0.55,a=i/10*Math.PI*2+Math.PI/2;if(i)s.lineTo(Math.cos(a)*r,Math.sin(a)*r);else s.moveTo(Math.cos(a)*r,Math.sin(a)*r)}s.closePath();return s};
 const ext=sh=>new THREE.ExtrudeGeometry(sh,{depth:0.2,bevelEnabled:true,bevelSize:0.05,bevelThickness:0.05,bevelSegments:2}).center();
@@ -28,13 +29,18 @@ export function makeFx(scene){
   return function update(tb,sp,A,set,camera,actorWorld){
     all.forEach(o=>o.visible=false);
     for(const f of (sp.fx||[])){
+      if(!f||typeof f!=='object')continue;
       const age=tb-(f.at||0);if(age<0)continue;
-      const who=f.on==='scene'?'kai':f.on;const st=A[who];if(!st)continue;
+      const kind=normTellKind(f.kind,null);
+      const who=f.on==='scene'?'kai':
+        ({A:'kai',B:'mom',kai:'kai',mom:'mom'}[f.on]||
+         {A:'kai',B:'mom'}[normCharacter(f.on)]||f.on);
+      const st=A[who];if(!st)continue;
       const wp=actorWorld(set,st);const hb=wp.y+4.9;const fadein=clamp(age*2.5);
-      if(f.kind==='rainbow'){
+      if(kind==='rainbow'){
         rb.visible=true;rb.position.set(wp.x,hb-0.6,wp.z);rb.rotation.y=Math.atan2(camera.position.x-wp.x,camera.position.z-wp.z);
         rb.scale.setScalar(Math.max(0.001,backOut(age/0.8))*0.95);continue}
-      const K=KINDS[f.kind];if(!K)continue;const P=pools[f.kind];
+      const K=KINDS[kind];if(!K)continue;const P=pools[kind];
       const span=f.on==='scene'?16:(K.wide?9:2.6);
       P.forEach((o,i)=>{
         const n=K.n,r1=h1(i+1),r2=h1(i+50),sz=K.size*0.55*(0.75+0.5*r1)*fadein;let x,y,z;let vis=true;
