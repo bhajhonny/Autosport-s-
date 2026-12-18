@@ -2,6 +2,7 @@
 import sys, os, time, subprocess, requests
 sys.path.insert(0, os.path.dirname(__file__))
 from common import yt, tg, load, save, require_env
+from telegram_caption import telegram_text
 
 CHAT_ID = require_env("TG_CHAT_ID")
 require_env("TG_TOKEN")
@@ -72,7 +73,10 @@ for u in ups:
                 pass
             res = "Rejected and deleted."
         release_del(item.get("tag"))
-        tg("sendMessage", chat_id=CHAT_ID, text=f"{item.get('title', vid)}\n{res}")
+        # Confirmation message; telegram_text adds the repo line (tg() would
+        # too -- the helper is idempotent, so it still appears exactly once).
+        tg("sendMessage", chat_id=CHAT_ID,
+           text=telegram_text(f"{item.get('title', vid)}\n{res}"))
     except Exception as e:
         # One bad update must not crash the run or block offset saving,
         # otherwise the same update re-crashes every scheduled run.
