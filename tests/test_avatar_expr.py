@@ -11,22 +11,23 @@ import pathlib, re
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 AVATAR = (ROOT / "engine/avatar.js").read_text()
 GEN = (ROOT / "engine/gen.js").read_text()
+ENUMS = (ROOT / "engine/enums.js").read_text()
 
 def test_resolver_never_returns_undefined():
     assert "export function resolveExpr" in AVATAR
-    assert "EXPR.neutral" in AVATAR.split("resolveExpr")[1]
+    assert "EXPR[normExpr(name)]||EXPR.neutral" in AVATAR
     assert "const E=resolveExpr(st.e);" in AVATAR
     assert "EXPR[st.e" not in AVATAR  # the crashing lookup is gone
 
 def test_common_llm_aliases_mapped():
     for alias in ("happy", "excited", "scared", "surprised", "confused", "crying"):
-        assert re.search(rf"\b{alias}:", AVATAR), alias
-        assert f"{alias}:" in GEN, alias
+        # Aliases live in the shared engine/enums.js mirror now.
+        assert re.search(rf"\b{alias}:", ENUMS), alias
 
 def test_gen_sanitises_expression_pose_and_set():
-    assert "normExpr(o.e)" in GEN
+    assert "normExpr(o.e??o.expression)" in GEN
     assert "normPose(o.pose)" in GEN
-    assert "SLOT[b.set]?b.set:'square'" in GEN
+    assert "normSet(b.set??b.location)" in GEN
 
 def test_apply_avatar_guards_state_and_rig():
     assert "st=st||{};" in AVATAR

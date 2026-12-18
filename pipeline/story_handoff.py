@@ -30,6 +30,9 @@ import os
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from enums import sanitize_script  # noqa: E402
+
 STYLES = ("roblox", "cartoon", "stickman")
 HISTORY_CAP = 100  # matches the cap write_story.py applies to concepts
 
@@ -47,10 +50,9 @@ def validate_script(data):
     for i, beat in enumerate(beats):
         if not isinstance(beat, dict) or not str(beat.get("text", "")).strip():
             raise ValueError(f"beat {i} needs non-empty text")
-    lang = data.get("lang")
-    if lang is not None and lang not in ("en", "hi"):
-        raise ValueError(f"script lang must be 'en' or 'hi', got {lang!r}")
-    return data
+    # Invented LLM enum values (lang/style/set/cam/voice/music/amb/sfx/...)
+    # are normalised to safe defaults instead of failing the render job.
+    return sanitize_script(data)
 
 
 def load_script(path):
@@ -75,6 +77,7 @@ def _write_json_atomic(path, data):
 
 def prepare(src, dst, style):
     """Validate *src*, stamp visual_style=*style*, write to *dst*."""
+    style = str(style).strip().lower()
     if style not in STYLES:
         raise ValueError(f"style must be one of {STYLES}, got {style!r}")
     data = copy.deepcopy(load_script(src))

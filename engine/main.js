@@ -5,12 +5,13 @@ import {addSets} from './sets2.js';
 import {makeFx} from './fx.js';
 import {SPEC as SPEC0} from './beats.js';
 import {buildSpec} from './gen.js';
+import {normMood,normProp,normSet,normStyle} from './enums.js';
 
 const Q=new URLSearchParams(location.search);const DPR=parseFloat(Q.get('dpr')||'1');
-const STYLE=['roblox','cartoon','stickman'].includes(Q.get('style'))?Q.get('style'):'roblox';document.documentElement.dataset.style=STYLE;
+const STYLE=normStyle(Q.get('style'));document.documentElement.dataset.style=STYLE;
 const W=720,H=1280,FPS=30;
 const ST=await (await fetch('/story.json')).json();const BEATS=ST.beats;const SPEC=ST.script?buildSpec(ST.script):SPEC0;
-const CH=(ST.script&&ST.script.characters)||{};const hx=v=>typeof v==='string'?parseInt(v.replace('#',''),16):v;const AV=(o,d)=>{const a=makeAvatar(Object.assign({},d,Object.fromEntries(Object.entries(o||{}).map(([k,v])=>[k,['hc','torso','tie','legs','skin','trim','robe'].includes(k)&&v!=null?hx(v):v]))),STYLE);if(STYLE==='cartoon'){a.head.scale.set(1.18,1.18,1.12);a.eyes.forEach(e=>e.scale.multiplyScalar(1.22));a.baseScale*=1.02;}return a};
+const CH=(ST.script&&ST.script.characters)||{};const hx=v=>{if(typeof v==='number'&&Number.isFinite(v))return v;if(typeof v!=='string')return undefined;const h=v.trim().replace(/^#/,'');return/^[0-9a-fA-F]{3}$|^[0-9a-fA-F]{6}$/.test(h)?parseInt(h.length===3?h.split('').map(c=>c+c).join(''):h,16):undefined};const AV=(o,d)=>{const a=makeAvatar(Object.assign({},d,Object.fromEntries(Object.entries(o&&typeof o==='object'?o:{}).map(([k,v])=>[k,['hc','torso','tie','legs','skin','trim','robe','shoes','umb'].includes(k)&&v!=null?hx(v):v]).filter(([,v])=>v!==undefined))),STYLE);if(STYLE==='cartoon'){a.head.scale.set(1.18,1.18,1.12);a.eyes.forEach(e=>e.scale.multiplyScalar(1.22));a.baseScale*=1.02;}return a};
 if(SPEC.length!==BEATS.length)console.log('SPEC LENGTH MISMATCH',SPEC.length,BEATS.length);
 
 const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
@@ -104,7 +105,7 @@ const SETMOOD={square:'day',class:'class',bed:'night',street:'rainnight',tower:'
 window.renderAt=function(t){
   let bi=BEATS.findIndex(b=>t>=b.t0&&t<b.t1);if(bi<0)bi=t<BEATS[0].t0?0:BEATS.length-1;
   const b=BEATS[bi],sp=SPEC[bi],u=clamp((t-b.t0)/(b.t1-b.t0)),tb=t-b.t0;
-  const set=S[sp.set];for(const k in S)S[k].g.visible=(k===sp.set);
+  if(!S[sp.set])sp.set=normSet(sp.set);const set=S[sp.set]||S.square;for(const k in S)S[k].g.visible=(k===sp.set);
   const env=ST.env[Math.min(ST.env.length-1,Math.round(t*FPS))]||0;
   // ---- actors (resolve local states)
   const A={};
@@ -122,8 +123,9 @@ window.renderAt=function(t){
   }
   // ---- story prop staging
   Object.values(PROP_POOL).forEach(g=>g.visible=false);
-  if(sp.prop&&PROP_POOL[sp.prop.kind]){
-    const who=sp.prop.who==='B'?'mom':'kai',actor=ACT[who]||ACT.kai,model=PROP_POOL[sp.prop.kind];
+  const propKind=sp.prop?normProp(sp.prop.kind):null;
+  if(propKind&&PROP_POOL[propKind]){
+    const who=sp.prop.who==='B'||sp.prop.who==='mom'?'mom':'kai',actor=ACT[who]||ACT.kai,model=PROP_POOL[propKind];
     model.visible=true;model.position.set(actor.root.position.x+(sp.prop.x??1.05),actor.root.position.y+(sp.prop.y??1.35)+0.08*Math.sin(tb*3),actor.root.position.z+(sp.prop.z??0.2));
     model.rotation.set(0,sp.prop.rotation??0.35,0);model.scale.setScalar(sp.prop.scale??(STYLE==='stickman'?0.82:0.72));
   }
@@ -131,7 +133,7 @@ window.renderAt=function(t){
   const showCrowd=sp.crowd!==false;
   set.extras.forEach((e,i)=>{
     let vis=true;if(set.name==='tower')vis=!!sp.crowd;if(set.name==='square')vis=sp.extras!==false;if(set.name==='class')vis=true;
-    if(sp.hideExtras&&sp.hideExtras.includes(i))vis=false;
+    if(Array.isArray(sp.hideExtras)&&sp.hideExtras.includes(i))vis=false;
     e.root.visible=vis;if(!vis)return;
     let um=null;if(sp.cu&&(e.umb!==false)){const [f,to,at]=sp.cu;um=lerp(f,to,ease((tb-(at||0)-i*0.04)/0.22))}
     const sit=e.seated;
@@ -148,7 +150,7 @@ window.renderAt=function(t){
     const list=[];
     if(c.on==='extras'){set.extras.forEach((e,i)=>{if(e.root.visible&&!e.seated&&(!c.only||c.only.includes(i)))list.push([e.root,e.root.position.y])})}
     else if(c.on==='students'){set.extras.forEach((e,i)=>{if(e.root.visible&&e.seated&&(!c.only||c.only.includes(i)))list.push([e.root,0])})}
-    else if(ACT[c.on]&&A[c.on])list.push([ACT[c.on].root,0]);
+    else{const on={a:'kai',b:'mom',A:'kai',B:'mom'}[c.on]||c.on;if(ACT[on]&&A[on])list.push([ACT[on].root,0])}
     for(const [root,_] of list){
       const amt=backOut((tb-(c.at||0))/0.28)*(c.a??1);if(amt<=0.01||nc>=cloudPool.length)continue;
       const g=cloudPool[nc++];g.visible=true;
@@ -179,7 +181,7 @@ window.renderAt=function(t){
   camera.fov=(cs.fov||48)*(cs.fov2?1:1);if(cs.fov2)camera.fov=lerp(cs.fov,cs.fov2,ease(cu));camera.updateProjectionMatrix();
   fxUpdate(tb,sp,A,set,camera,actorWorld);
   // ---- mood
-  const md=MOOD[sp.mood||SETMOOD[sp.set]];
+  const md=MOOD[normMood(sp.mood)]||MOOD[SETMOOD[sp.set]]||MOOD.day;
   const fl=(sp.flash||[]).reduce((m,o)=>Math.max(m,tb>=o?Math.exp(-(tb-o)/0.1):0),0);
   skyMat.uniforms.top.value.set(md.top);skyMat.uniforms.bot.value.set(md.bot);scene.fog.color.set(md.fog[0]);scene.fog.near=md.fog[1];scene.fog.far=md.fog[2];
   dir.color.set(md.dir[0]);dir.intensity=md.dir[1]+fl*2.5;

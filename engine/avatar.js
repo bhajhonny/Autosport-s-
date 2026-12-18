@@ -1,7 +1,11 @@
 import {THREE,rb,bx,cyl,mat,mesh,sph,BLACK,WHITE,clamp,lerp,ease} from './lib.js';
+import {EXPR_ALIASES,normExpr,normHair,normPose,normStyle} from './enums.js';
+export {EXPR_ALIASES};
 
 export function makeAvatar(o={}, style="roblox"){
-  if(style==="stickman") return makeStickman(o);
+  o=o&&typeof o==='object'?o:{};
+  if(normStyle(style)==="stickman") return makeStickman(o);
+  o=Object.assign({},o,{hair:normHair(o.hair)});
   o=Object.assign({skin:0xf1c49b,hair:'cap',hc:0x2a2230,torso:0x1f3d8f,legs:0x454b5c,tie:0xc0202a,badge:true,robe:null,trim:0xffd23f,glasses:false,shoes:0x24242c,scale:1,stone:false},o);
   const root=new THREE.Group();const A={root};
   const skinM=mat(o.skin,{r:0.75});const torsoM=mat(o.torso,{r:0.6});
@@ -133,28 +137,17 @@ export const EXPR={
   stare:{ba:0,mc:-0.05,mo:0,ex:1.1,ey:1.2,bh:0.02},
 };
 
-export const EXPR_ALIASES={
-  happy:'grin',joy:'grin',joyful:'grin',excited:'grin',laughing:'grin',laugh:'grin',cheerful:'smile',
-  pleased:'smile',content:'smile',glad:'smile',proud:'smug',confident:'smug',
-  scared:'shock',afraid:'nervous',fear:'nervous',fearful:'nervous',surprised:'shock',surprise:'shock',
-  amazed:'shock',astonished:'shock',confused:'worry',anxious:'nervous',stressed:'worry',
-  furious:'angry',mad:'angry',annoyed:'angry',crying:'sad',cry:'sad',upset:'sad',depressed:'sad',
-  tired:'deadpan',bored:'deadpan',serious:'determined',focused:'determined',calm:'soft',
-  blank:'neutral',normal:'neutral',default:'neutral',thinking:'stare',curious:'stare',
-};
-
 // LLM-written scripts sometimes invent expression names (e.g. "happy") that are
 // not in EXPR; resolving must never return undefined or renderAt crashes the
 // whole segment reading E.ex. Unknown/missing -> neutral.
 export function resolveExpr(name){
-  const key=String(name??'').trim().toLowerCase();
-  return EXPR[key]||EXPR[EXPR_ALIASES[key]]||EXPR.neutral;
+  return EXPR[normExpr(name)]||EXPR.neutral;
 }
 
 // pose: returns joint targets. ph = seconds of animation, lr = left/right
 export function applyAvatar(A,st,t,env,uBeat,ph){
   st=st||{};
-  const P=st.pose||'idle';const sw=Math.sin(ph*2.0);
+  const P=normPose(st.pose);const sw=Math.sin(ph*2.0);
   let aR=[0.08,0.1],aL=[0.08,0.1],lR=0,lL=0,lean=0,bob=0,sit=false,ry=st.ry||0,rx=0,rootY=st.y||0;
   const s7=Math.sin(ph*8.5);
   switch(P){
