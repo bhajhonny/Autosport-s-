@@ -40,11 +40,16 @@ function cam(name,set){
     default:return WIDE[set];
   }
 }
+const EXPR_OK=new Set(['neutral','smile','grin','nervous','worry','sad','shock','smug','angry','determined','stiff','deadpan','soft','stare']);
+const EXPR_ALIAS={happy:'grin',joy:'grin',excited:'grin',laughing:'grin',pleased:'smile',content:'smile',glad:'smile',proud:'smug',scared:'shock',afraid:'nervous',fear:'nervous',surprised:'shock',surprise:'shock',amazed:'shock',confused:'worry',anxious:'nervous',furious:'angry',mad:'angry',crying:'sad',upset:'sad',tired:'deadpan',bored:'deadpan',serious:'determined',calm:'soft',blank:'neutral',thinking:'stare',curious:'stare'};
+const POSE_OK=new Set(['idle','talk','walk','sit','sit_talk','shrug','point','up','arms_out','cover','cross','wipe','wave','hold','palm','think','lie','bedsit','run']);
+export const normExpr=e=>{const k=String(e??'').trim().toLowerCase();return EXPR_OK.has(k)?k:(EXPR_ALIAS[k]||'neutral')};
+const normPose=p=>POSE_OK.has(p)?p:'idle';
 const FIN={mood:'storm',skyc:1,cdark:true,rain:0.7,threads:1,glow:0.7,crowd:true,shake:0.1};
 export function buildSpec(script){
   return script.beats.map(b=>{
-    const set=b.set||'square',sl=SLOT[set],act={};
-    const mk=(w,def)=>{const o=Object.assign({},def||{}),s=sl[w];const pose=o.pose||'idle',e=o.e||'neutral';
+    const set=SLOT[b.set]?b.set:'square',sl=SLOT[set],act={};
+    const mk=(w,def)=>{const o=Object.assign({},def||{}),s=sl[w];const pose=normPose(o.pose),e=normExpr(o.e);
       const ex={};if(o.to)ex.to=o.to;if(o.arms)ex.arms=o.arms;if(o.hx!=null)ex.hx=o.hx;
       let p=o.p||s[0],ry=o.ry??s[1];
       if(set==='bed'&&w==='A'){if(pose==='lie'){p=[0,1.0];ex.y=2.3}else ex.y=0.8}

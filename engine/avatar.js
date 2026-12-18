@@ -133,8 +133,27 @@ export const EXPR={
   stare:{ba:0,mc:-0.05,mo:0,ex:1.1,ey:1.2,bh:0.02},
 };
 
+export const EXPR_ALIASES={
+  happy:'grin',joy:'grin',joyful:'grin',excited:'grin',laughing:'grin',laugh:'grin',cheerful:'smile',
+  pleased:'smile',content:'smile',glad:'smile',proud:'smug',confident:'smug',
+  scared:'shock',afraid:'nervous',fear:'nervous',fearful:'nervous',surprised:'shock',surprise:'shock',
+  amazed:'shock',astonished:'shock',confused:'worry',anxious:'nervous',stressed:'worry',
+  furious:'angry',mad:'angry',annoyed:'angry',crying:'sad',cry:'sad',upset:'sad',depressed:'sad',
+  tired:'deadpan',bored:'deadpan',serious:'determined',focused:'determined',calm:'soft',
+  blank:'neutral',normal:'neutral',default:'neutral',thinking:'stare',curious:'stare',
+};
+
+// LLM-written scripts sometimes invent expression names (e.g. "happy") that are
+// not in EXPR; resolving must never return undefined or renderAt crashes the
+// whole segment reading E.ex. Unknown/missing -> neutral.
+export function resolveExpr(name){
+  const key=String(name??'').trim().toLowerCase();
+  return EXPR[key]||EXPR[EXPR_ALIASES[key]]||EXPR.neutral;
+}
+
 // pose: returns joint targets. ph = seconds of animation, lr = left/right
 export function applyAvatar(A,st,t,env,uBeat,ph){
+  st=st||{};
   const P=st.pose||'idle';const sw=Math.sin(ph*2.0);
   let aR=[0.08,0.1],aL=[0.08,0.1],lR=0,lL=0,lean=0,bob=0,sit=false,ry=st.ry||0,rx=0,rootY=st.y||0;
   const s7=Math.sin(ph*8.5);
@@ -160,18 +179,18 @@ export function applyAvatar(A,st,t,env,uBeat,ph){
     case 'run':lR=Math.sin(ph*13)*1.0;lL=-lR;aR=[-lR*0.9,0.1];aL=[lR*0.9,0.1];bob=Math.abs(Math.cos(ph*13))*0.2;break;
   }
   if(st.arms){if(st.arms.R)aR=st.arms.R;if(st.arms.L)aL=st.arms.L}
-  A.arms[1].rotation.set(aR[0],0,aR[1]);A.arms[0].rotation.set(aL[0],0,-aL[1]);
-  A.legs[1].rotation.x=lR;A.legs[0].rotation.x=lL;
+  if(A.arms?.[1])A.arms[1].rotation.set(aR[0]||0,0,aR[1]||0);if(A.arms?.[0])A.arms[0].rotation.set(aL[0]||0,0,-(aL[1]||0));
+  if(A.legs?.[1])A.legs[1].rotation.x=lR;if(A.legs?.[0])A.legs[0].rotation.x=lL;
   if(sit)rootY+=0.08;
   A.root.position.y=rootY+bob;A.root.rotation.set(rx,ry,0);
   A.root.scale.setScalar(A.baseScale*(st.sc||1));
   A.torso.rotation.x=lean+(st.lean||0);
   A.head.rotation.set(st.hx||0,st.hy||0,st.hz||0);
-  const E=EXPR[st.e||'neutral'];
+  const E=resolveExpr(st.e);
   // blink
   const bl=((t*1.0+(st.seed||0)*0.37)%3.1)>3.0?0.08:1;
-  A.eyes.forEach(e=>e.scale.set(E.ex,Math.max(0.06,E.ey*bl*(st.eo??1)),1));
-  A.brows.forEach((b,i)=>{b.rotation.z=i?E.ba:-E.ba;b.position.y=0.92+E.bh+(E.ba<0?0.03:0)});
+  (A.eyes||[]).forEach(e=>e.scale.set(E.ex,Math.max(0.06,E.ey*bl*(st.eo??1)),1));
+  (A.brows||[]).forEach((b,i)=>{b.rotation.z=i?E.ba:-E.ba;b.position.y=0.92+E.bh+(E.ba<0?0.03:0)});
   const mo=Math.max(E.mo,st.speak?env*0.95:0,st.mo||0);
   const mc=E.mc;
   A.arc.scale.set(1,Math.max(0.001,Math.abs(mc)),1);A.arc.rotation.z=mc>0?Math.PI:0;A.arc.position.y=mc>0?0.05:-0.02;A.arc.visible=mo<0.5||Math.abs(mc)>0.05;
