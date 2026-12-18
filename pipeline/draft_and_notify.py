@@ -2,6 +2,7 @@
 import sys, os, json, subprocess, requests
 sys.path.insert(0, os.path.dirname(__file__))
 from common import yt, tg, load, save, require_env
+from telegram_caption import telegram_caption
 from googleapiclient.http import MediaFileUpload
 
 if len(sys.argv) < 3:
@@ -38,9 +39,13 @@ small = "/tmp/tg.mp4"
 subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", video, "-vf", "scale=540:-2",
                 "-c:v", "libx264", "-b:v", "900k", "-c:a", "aac", "-b:a", "96k", small], check=True)
 caption = f"{title}\n\n{desc[:300]}\n\nPrivate on YouTube: https://studio.youtube.com/video/{vid}/edit"
+# Approval-draft caption: add the repo line, truncating other text (never
+# the repo line) to Telegram's 1024-char caption limit. This send bypasses
+# common.tg (file upload), so apply the helper explicitly here.
+caption = telegram_caption(caption)
 with open(small, "rb") as fh:
     requests.post(f"https://api.telegram.org/bot{tg_token}/sendVideo",
-        data={"chat_id": chat, "caption": caption[:1000],
+        data={"chat_id": chat, "caption": caption,
               "reply_markup": json.dumps({"inline_keyboard": [[
                   {"text": "✅ Publish", "callback_data": "ok:" + vid},
                   {"text": "❌ Reject", "callback_data": "no:" + vid}]]})},
