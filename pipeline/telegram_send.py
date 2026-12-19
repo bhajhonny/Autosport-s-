@@ -168,17 +168,17 @@ def send_video(token, chat_id, path, caption, limit=LIMIT_BYTES, log=print):
 
 
 def assert_stickman_hindi(script_path, style, caption=None):
-    """Last gate before Telegram: stickman2d is Hindi-only.
+    """Last gate before Telegram: stickman2d/cat_dialogue are Hindi-only.
 
     Refuses (raises ValueError) when there is no script to prove the
     story is Hindi, when the script is English/non-Devanagari, or when
     an explicit caption is not Hindi. Other styles are untouched.
     """
-    if style not in ("stickman2d", "stickman"):
+    if style not in ("stickman2d", "stickman", "cat_dialogue"):
         return
     if not script_path:
         raise ValueError(
-            "stickman2d Telegram send refused: --script used-script.json "
+            f"{style} Telegram send refused: --script used-script.json "
             "is required to prove the story is Hindi")
     with open(script_path, encoding="utf-8") as f:
         errors = script_hindi_errors(json.load(f))
@@ -189,7 +189,7 @@ def assert_stickman_hindi(script_path, style, caption=None):
         errors += hindi_text_errors("caption", body, required=False)
     if errors:
         raise ValueError(
-            "stickman2d Telegram send refused, story is not Hindi-only: "
+            f"{style} Telegram send refused, story is not Hindi-only: "
             + "; ".join(errors[:5]))
 
 def caption_from_script(script_path, style):

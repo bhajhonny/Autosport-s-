@@ -1,0 +1,58 @@
+name: Cinematic 2D stickman (Hindi)
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Built-in topic (blank = daily rotation)"
+        type: choice
+        options: ["", lantern, umbrella, bus]
+        default: ""
+      fresh_story:
+        description: "Write a fresh LLM story first (needs LLM keys)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "30 11 * * *"  # 17:00 IST daily (five-styles schedule)
+concurrency:
+  group: stickman2d
+  cancel-in-progress: false
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TG_TOKEN: ${{ secrets.TG_TOKEN }}
+      TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+      DEFAULT_LANGUAGE: hi
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install deps + Devanagari font
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core > /dev/null
+          pip install -q pillow numpy soundfile requests edge-tts
+      - name: Fresh story (optional)
+        if: ${{ inputs.fresh_story }}
+        run: python3 pipeline/write_story.py
+      - name: Render cinematic 2D stickman
+        run: |
+          if [ -f script.json ]; then
+            python3 pipeline/stickman2d.py --script script.json --out out-stickman2d.mp4 --dump-script used-script.json
+          else
+            python3 pipeline/stickman2d.py --topic "${{ inputs.topic }}" --out out-stickman2d.mp4 --dump-script used-script.json
+          fi
+      - name: Send to Telegram (size-safe, Repo line)
+        run: python3 pipeline/telegram_send.py out-stickman2d.mp4 --script used-script.json --style stickman2d
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stickman2d
+          path: |
+            out-stickman2d.mp4
+            used-script.json
