@@ -35,6 +35,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from telegram_caption import telegram_caption, telegram_text  # noqa: E402
+from hindi_guard import hindi_text_errors, script_hindi_errors  # noqa: E402
 
 LIMIT_BYTES = 45_000_000  # headroom under Telegram's 50 MB bot limit
 
@@ -166,6 +167,31 @@ def send_video(token, chat_id, path, caption, limit=LIMIT_BYTES, log=print):
     return False
 
 
+def assert_stickman_hindi(script_path, style, caption=None):
+    """Last gate before Telegram: stickman2d is Hindi-only.
+
+    Refuses (raises ValueError) when there is no script to prove the
+    story is Hindi, when the script is English/non-Devanagari, or when
+    an explicit caption is not Hindi. Other styles are untouched.
+    """
+    if style not in ("stickman2d", "stickman"):
+        return
+    if not script_path:
+        raise ValueError(
+            "stickman2d Telegram send refused: --script used-script.json "
+            "is required to prove the story is Hindi")
+    with open(script_path, encoding="utf-8") as f:
+        errors = script_hindi_errors(json.load(f))
+    if caption:
+        body = caption.replace(f"[{style}]", " ")
+        body = "\n".join(line for line in body.splitlines()
+                          if not line.strip().startswith("Repo:"))
+        errors += hindi_text_errors("caption", body, required=False)
+    if errors:
+        raise ValueError(
+            "stickman2d Telegram send refused, story is not Hindi-only: "
+            + "; ".join(errors[:5]))
+
 def caption_from_script(script_path, style):
     with open(script_path, encoding="utf-8") as f:
         d = json.load(f)
@@ -180,6 +206,13 @@ def main(argv=None):
     parser.add_argument("--style", default="roblox")
     parser.add_argument("--caption", help="explicit caption (overrides --script)")
     args = parser.parse_args(argv)
+    try:
+        assert_stickman_hindi(args.script, args.style, args.caption)
+    except (ValueError, OSError) as e:
+        # Fail loudly instead of sending: an English stickman video
+        # must never reach Telegram.
+        print(f"telegram: {e}")
+        return 2
 
     token = os.environ.get("TG_TOKEN", "")
     chat_id = os.environ.get("TG_CHAT_ID", "")

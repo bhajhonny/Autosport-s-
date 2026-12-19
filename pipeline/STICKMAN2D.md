@@ -19,6 +19,17 @@ python3 pipeline/telegram_send.py out-stickman2d.mp4 --script used-script.json -
 Telegram send is size-safe (<45MB step-down) and caption ends with
 `Repo: bhajhonny/Autosport-s-`.
 
+## Hindi-only gate
+The story must be Devanagari Hindi (`pipeline/hindi_guard.py`):
+fresh-story prompts carry a repeated Hindi-only instruction
+(`write_story.py` honours the workflow's `DEFAULT_LANGUAGE=hi` and
+forces Hindi for the stickman style), every act and the final script
+are validated, and an English/non-Devanagari script is rejected --
+`stickman2d.py` renders a built-in Hindi story instead, `write_story.py`
+falls back to the Hindi pool when every model fails, and
+`telegram_send.py` refuses a stickman2d send whose script is not Hindi.
+An English video never reaches Telegram.
+
 ## GitHub Actions
 `.github/workflows/stickman2d.yml` (prepared; upload via web UI):
 workflow_dispatch (topic + optional fresh LLM story) + daily 12:00 IST

@@ -8,6 +8,8 @@ import json, os, re, sys, time, urllib.request, urllib.error, random
 sys.path.insert(0, os.path.dirname(__file__))
 from trends import ideas
 from enums import norm_lang, norm_style, sanitize_script
+from hindi_guard import (HINDI_ONLY_PROMPT, assert_hindi_script,
+                         fallback_hindi_script, hindi_text_errors)
 
 SPEC = open(os.path.join(os.path.dirname(__file__), "script_format.md"), encoding="utf-8").read()
 def _keys(name):
@@ -143,16 +145,22 @@ TONES = ["funny and fast", "heartwarming", "tense, then a huge relief", "bitters
 NAMES_A = ["Leo", "Maya", "Ravi", "Finn", "Aiko", "Omar", "Ivy", "Sam", "Nia", "Kai"]
 NAMES_HI_A = ["आरव", "रोहन", "कबीर", "अर्जुन", "विहान", "ईशान", "नील", "अयान"]
 NAMES_HI_B = ["मीरा", "सिया", "आन्या", "तारा", "रिया", "जिया", "नैना", "कियारा"]
-LANGUAGE = norm_lang(os.environ.get("LANGUAGE", "en"))
 VIDEO_STYLE = norm_style(os.environ.get("VIDEO_STYLE", "roblox"))
+# stickman2d.yml sets DEFAULT_LANGUAGE=hi; honour it (reading only
+# LANGUAGE, default "en", is how an English story slipped through).
+LANGUAGE = norm_lang(os.environ.get("LANGUAGE")
+                     or os.environ.get("DEFAULT_LANGUAGE") or "en")
+if VIDEO_STYLE == "stickman":
+    LANGUAGE = "hi"  # stickman format is Hindi-only, env cannot override
 STYLE_GUIDES = {
  "roblox": "VISUAL STYLE: Roblox cinematic. Use blocky toy-like humanoid proportions, bold readable silhouettes, detailed voxel-like props, cinematic realistic lighting and camera language.",
  "cartoon": "VISUAL STYLE: expressive 3D cartoon. Design characters with larger heads, rounded silhouettes, readable facial emotions, playful color palettes, soft cinematic lighting and squashy expressive posing. Keep all scenes and character designs consistent with a polished family animation.",
  "stickman": "VISUAL STYLE: 3D stickman animation. Characters are expressive stick figures with clear round heads, thin articulated limbs and simple colored torso accents. Emphasize readable full-body acting, silhouettes, physical comedy and dynamic staging. Props must be scaled for stick figures.",
 }
-HINDI_RULES = """
-LANGUAGE: Write ALL spoken text (every beat "text"), the title and the description in natural, simple, everyday HINDI in Devanagari script (no English letters, no transliteration), like a lively storyteller talking to friends. Short punchy lines (5-10 words). Use Hindi names. The cold open should be like "इस दुनिया में, ..." (In this world, ...). Keep ALL JSON keys and enum values (set, cam, mood, kind, voice, music...) in English exactly as specified. Hashtags may stay in English (#shorts #hindistory).
-"""
+# Single source of truth in hindi_guard.py; attached to the base prompt
+# AND repeated on the plan/every act prompt (see below), because one
+# mention after a long English spec was not enough.
+HINDI_RULES = HINDI_ONLY_PROMPT
 NAMES_B = ["Mira", "Theo", "Zoe", "Kofi", "Luna", "Arjun", "Pip", "Nora", "Diego", "Sana"]
 
 def cards(used):
@@ -171,6 +179,10 @@ def validate(s):
     # Every LLM enum (voice/set/cam/mood/pose/expression/speak/tell/ambient/
     # prop/fx/flash/sfx/music/amb/hair/style/lang) is normalised with
     # aliases + safe defaults; invented values never reach the engine.
+    if LANGUAGE == "hi":
+        # Reject English / Roman-Hinglish / non-Devanagari outright;
+        # the caller retries another model, then the Hindi pool.
+        assert_hindi_script(s)
     sanitize_script(s)
     # auto-repair: at least 3 locations, no camera used 3 beats in a row
     if len({b["set"] for b in bs}) < 3:
@@ -198,10 +210,23 @@ def write_acts(call, model, base, plan, key=None):
                 ctx = "\n\nSTORY PLAN (follow it): " + json.dumps(plan)
                 if story:
                     ctx += "\n\nSTORY SO FAR\nTitle: " + story["title"] + "\nCharacters: " + json.dumps(story["characters"]) + "\nRecent beats (text only): " + json.dumps([b["text"] for b in story["beats"][-22:]], ensure_ascii=False)
-                out = call(model, base + ctx + "\n\nNOW WRITE " + act + (f"\nFix this problem from your last attempt: {err}" if err else ""), key=key, max_tokens=ACT_MAX_TOKENS)
+                hindi = ("\n" + HINDI_RULES) if LANGUAGE == "hi" else ""
+                out = call(model, base + ctx + hindi + "\n\nNOW WRITE " + act + hindi + (f"\nFix this problem from your last attempt: {err}" if err else ""), key=key, max_tokens=ACT_MAX_TOKENS)
                 new = out["beats"]
                 assert len(new) >= 10, "act %d had only %d beats, need 16-22" % (i + 1, len(new))
                 assert all(isinstance(b, dict) and b.get("text") for b in new), "bad beat"
+                if LANGUAGE == "hi":
+                    errs = []
+                    if story is None:
+                        errs += hindi_text_errors("title", out.get("title"))
+                        errs += hindi_text_errors(
+                            "description", out.get("description"),
+                            required=False)
+                    for j, b in enumerate(new):
+                        errs += hindi_text_errors(
+                            f"act {i + 1} beat {j + 1} text", b.get("text"))
+                    assert not errs, ("Hindi-only check failed, rewrite in "
+                                      "Devanagari Hindi: " + "; ".join(errs[:5]))
                 if story is None:
                     assert out.get("title") and out.get("characters"), "act 1 needs title and characters"
                     story = out
@@ -218,7 +243,7 @@ def write_acts(call, model, base, plan, key=None):
 
 def make_plan(call, model, base, c, key=None):
     p = base + "\n\nCREATIVE CARDS FOR THIS STORY (you must use them):\n" + json.dumps(c) + \
-        "\n\nFirst write a tight STORY PLAN as JSON: {\"premise\":\"one sentence\",\"world_rule\":\"...\",\"narrator\":{\"name\":\"\",\"want\":\"\",\"fear\":\"\"},\"second_character\":{\"name\":\"\",\"role\":\"\"},\"effect_kind\":\"" + c["suggested_effect_kind"] + "\",\"act1\":\"...\",\"act2_twist\":\"...\",\"act3_payoff\":\"...\",\"final_hook_line\":\"...\"}. Make it surprising and emotional. Output only JSON."
+        ("\n" + HINDI_RULES if LANGUAGE == "hi" else "") + "\n\nFirst write a tight STORY PLAN as JSON: {\"premise\":\"one sentence\",\"world_rule\":\"...\",\"narrator\":{\"name\":\"\",\"want\":\"\",\"fear\":\"\"},\"second_character\":{\"name\":\"\",\"role\":\"\"},\"effect_kind\":\"" + c["suggested_effect_kind"] + "\",\"act1\":\"...\",\"act2_twist\":\"...\",\"act3_payoff\":\"...\",\"final_hook_line\":\"...\"}. Make it surprising and emotional. Output only JSON."
     for _ in range(2):
         try:
             d = call(model, p, key=key, max_tokens=PLAN_MAX_TOKENS)
@@ -226,6 +251,16 @@ def make_plan(call, model, base, c, key=None):
         except Quota: raise
         except Exception as e: print("  plan retry:", repr(e)[:150])
     return {"cards": c}
+
+def _write_hindi_fallback(out, reason):
+    """Write a built-in Hindi-pool story; never an English script."""
+    s = validate(fallback_hindi_script())
+    s["lang"] = "hi"; s["visual_style"] = VIDEO_STYLE
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(s, f, ensure_ascii=False, indent=1)
+    print(f"[llm] {reason}; using built-in Hindi fallback pool: "
+          f"{s['title']} ({len(s['beats'])} beats)")
+    return s
 
 def main(out="script.json", past=None):
     if past is None: past = "state/past_titles_" + (VIDEO_STYLE if VIDEO_STYLE in STYLE_GUIDES else "roblox") + ".json"
@@ -241,7 +276,10 @@ def main(out="script.json", past=None):
         print(f"[llm] staggering {stagger}s for style {VIDEO_STYLE} to spread quota use"); time.sleep(stagger)
     cands = candidates()
     print("candidates:", [(p, m) for p, m, _ in cands])
-    if not cands: raise SystemExit("No API key found. Set GEMINI_API_KEY, GROQ_API_KEY or XAI_API_KEY.")
+    if not cands:
+        if LANGUAGE == "hi":
+            _write_hindi_fallback(out, "no LLM API key found"); return
+        raise SystemExit("No API key found. Set GEMINI_API_KEY, GROQ_API_KEY or XAI_API_KEY.")
     c = cards(used); print("cards:", c)
     for prov, model, key in cands:
         try:
@@ -258,6 +296,12 @@ def main(out="script.json", past=None):
             print(f"out of quota / transient failure on {prov}/{model} (status={e.status}), next candidate")
         except Exception as e:
             print("model failed:", repr(e)[:200])
+    if LANGUAGE == "hi":
+        # Every model failed or returned English/non-Devanagari: ship
+        # the Hindi pool, never the rejected English story.
+        _write_hindi_fallback(
+            out, "story generation failed / non-Hindi on every free model")
+        return
     raise SystemExit("story generation failed on every free model")
 
 if __name__ == "__main__":
