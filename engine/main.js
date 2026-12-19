@@ -65,7 +65,7 @@ const rr=mulberry(5);const RH=[];for(let i=0;i<NRAIN;i++)RH.push([rr(),rr(),rr()
 const D=new THREE.Object3D(),ZERO=new THREE.Matrix4().makeScale(0,0,0);
 // ---------- lights / sky ----------
 const hemi=new THREE.HemisphereLight(0xffffff,0x888888,1);scene.add(hemi);
-const dir=new THREE.DirectionalLight(0xffffff,2);dir.castShadow=true;dir.shadow.mapSize.set(2048,2048);dir.shadow.bias=-0.0006;dir.shadow.normalBias=0.05;
+const dir=new THREE.DirectionalLight(0xffffff,2);dir.castShadow=true;const SHADOW=Math.min(2048,Math.max(256,parseInt(Q.get('shadow')||'1024',10)||1024));dir.shadow.mapSize.set(SHADOW,SHADOW);dir.shadow.bias=-0.0006;dir.shadow.normalBias=0.05;
 Object.assign(dir.shadow.camera,{left:-30,right:30,top:30,bottom:-30,near:1,far:140});scene.add(dir,dir.target);
 const skyMat=new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,uniforms:{top:{value:new THREE.Color()},bot:{value:new THREE.Color()}},
   vertexShader:'varying vec3 vP;void main(){vP=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',

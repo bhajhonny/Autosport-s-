@@ -34,7 +34,7 @@ get("https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v
 get("https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin", os.path.join(ENG, "voices.bin"))
 run([PY, "story.py"])
 total = json.load(open(os.path.join(ENG, "story.json"), encoding="utf-8"))["total"]
-nseg = math.ceil(int(total * 30) / 300)
+nseg = math.ceil(int(total * int(os.environ.get("RENDER_FPS", "24"))) / int(os.environ.get("SEG_FRAMES", "240")))
 
 print(f"3/5 rendering {nseg} parts with {WORKERS} workers (this is the slow part, ~1 hour)...", flush=True)
 for f in os.listdir(ENG):
