@@ -25,31 +25,30 @@ concurrency:
   group: autoshorts-v2-generate
   cancel-in-progress: false
 
+env:
+  # 720x1280 native canvas at 24 fps (was 1080x1920 at 30 fps).
+  RENDER_FPS: "24"
+  RENDER_DPR: "1"
+  SEG_FRAMES: "240"
+  RENDER_SHARDS: "4"
+  PYTHONUNBUFFERED: "1"
+
 jobs:
-  # The story is written ONCE here. This is the only job that calls an LLM,
-  # so the free-tier quota burst that forced sequential styles is gone and
-  # the render matrix below can run all styles in parallel.
+  # The story is written ONCE here. This is the only job that calls an LLM.
   write-story:
     name: Write story (once, shared by all styles)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
       LANGUAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.language || vars.DEFAULT_LANGUAGE || 'hi' }}
-      # Single-style dispatch writes with that style's prompt guide; the
-      # all-styles run writes one shared story (roblox guide) for every style.
       VIDEO_STYLE: ${{ (github.event_name == 'workflow_dispatch' && inputs.style != 'all') && inputs.style || 'roblox' }}
       STYLES: ${{ (github.event_name == 'workflow_dispatch' && inputs.style != 'all') && inputs.style || 'roblox,cartoon,stickman' }}
-      # Only one story is written now, so the per-style quota stagger that
-      # spread three writers out is pure delay here.
       STORY_STAGGER_SECONDS: "0"
-      PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      # No pip/apt/Node installs: write_story.py and story_handoff.py are
-      # stdlib-only, so this job starts writing within seconds.
       - name: Write unique story
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
@@ -81,23 +80,19 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
 
-  make:
-    name: Render ${{ matrix.style }}
+  # Voice/music/timeline are identical for every style, so they are made
+  # ONCE here (previously 3x, inside each style's render job). This job
+  # also emits the style x shard render matrix.
+  prepare-audio:
+    name: Voice + music (once) and render plan
     needs: write-story
     runs-on: ubuntu-latest
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      # Safe now: render jobs make no LLM calls and write no state.
-      max-parallel: 3
-      matrix:
-        style: ${{ (github.event_name == 'workflow_dispatch' && inputs.style != 'all') && fromJSON(format('["{0}"]', inputs.style)) || fromJSON('["roblox","cartoon","stickman"]') }}
+    timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      styles: ${{ steps.plan.outputs.styles }}
     env:
-      LANGUAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.language || vars.DEFAULT_LANGUAGE || 'hi' }}
-      VIDEO_STYLE: ${{ matrix.style }}
-      PYTHONUNBUFFERED: "1"
-      TG_TOKEN: ${{ secrets.TG_TOKEN }}
-      TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+      STYLES: ${{ (github.event_name == 'workflow_dispatch' && inputs.style != 'all') && inputs.style || 'roblox,cartoon,stickman' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -105,36 +100,126 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: requirements.txt
+      - name: Cache Kokoro model
+        uses: actions/cache@v4
+        with:
+          path: |
+            engine/kokoro.onnx
+            engine/voices.bin
+          key: kokoro-model-v1
+      - name: Install Python dependencies
+        run: pip install kokoro-onnx soundfile numpy
+      - name: Download shared story script
+        uses: actions/download-artifact@v4
+        with:
+          name: story-script
+      - name: Generate voice, music and timeline
+        run: PHASE=audio bash pipeline/make_video.sh script.json unused.mp4
+      - name: Build shard matrix
+        id: plan
+        run: |
+          echo "matrix=$(python pipeline/render_plan.py --story engine/story.json --styles "$STYLES" --shards "$RENDER_SHARDS")" >> "$GITHUB_OUTPUT"
+          echo "styles=$(python -c "import json,os;print(json.dumps(os.environ['STYLES'].split(',')))")" >> "$GITHUB_OUTPUT"
+      - name: Upload shared audio and timeline
+        uses: actions/upload-artifact@v4
+        with:
+          name: audio-shared
+          path: |
+            script.json
+            engine/story.json
+            engine/audio.wav
+          if-no-files-found: error
+          retention-days: 3
+
+  # Segments are independent, so each style is sharded across 4 runners
+  # (12 jobs for 3 styles) instead of rendering 68-88 min on one runner.
+  render-shard:
+    name: Render ${{ matrix.style }} shard ${{ matrix.shard }}
+    needs: prepare-audio
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix: ${{ fromJSON(needs.prepare-audio.outputs.matrix) }}
+    env:
+      VIDEO_STYLE: ${{ matrix.style }}
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: Cache npm, Playwright browser and Kokoro model
+      - name: Cache npm and Playwright browser
         uses: actions/cache@v4
         with:
           path: |
             ~/.npm
             ~/.cache/ms-playwright
-            engine/kokoro.onnx
-            engine/voices.bin
-          key: render-deps-${{ runner.os }}-${{ hashFiles('requirements.txt', 'engine/package.json') }}
+          key: render-deps-${{ runner.os }}-${{ hashFiles('engine/package.json') }}
           restore-keys: |
             render-deps-${{ runner.os }}-
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-noto-core
-      - name: Install Python dependencies
-        run: pip install -r requirements.txt
       - name: Install browser dependencies
         run: cd engine && npm install && npx playwright install --with-deps chromium
-      - name: Download shared story script
+      - name: Download shared timeline
         uses: actions/download-artifact@v4
         with:
-          name: story-script
+          name: audio-shared
+      - name: Render shard segments
+        env:
+          SEGMENTS: ${{ matrix.segments }}
+          PARALLEL: "2"
+        run: NODE_PATH=$PWD/engine/node_modules PHASE=render bash pipeline/make_video.sh script.json unused.mp4
+      - name: Upload segment shard
+        uses: actions/upload-artifact@v4
+        with:
+          name: segs-${{ matrix.style }}-${{ matrix.shard }}
+          path: engine/seg*.mp4
+          if-no-files-found: error
+          retention-days: 3
+
+  # One stitch job per style: concat segments + shared audio, upload the
+  # full-quality artifact, then send a Telegram-safe copy (step-down
+  # compression in pipeline/telegram_send.py; size can no longer fail
+  # the run, and the caption keeps its Repo: line).
+  stitch:
+    name: Stitch + Telegram ${{ matrix.style }}
+    needs: [prepare-audio, render-shard]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        style: ${{ fromJSON(needs.prepare-audio.outputs.styles) }}
+    env:
+      VIDEO_STYLE: ${{ matrix.style }}
+      TG_TOKEN: ${{ secrets.TG_TOKEN }}
+      TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install Python dependencies
+        run: pip install requests
+      - name: Download shared audio and timeline
+        uses: actions/download-artifact@v4
+        with:
+          name: audio-shared
+      - name: Download all segment shards
+        uses: actions/download-artifact@v4
+        with:
+          pattern: segs-${{ matrix.style }}-*
+          path: engine
+          merge-multiple: true
       - name: Stamp script for ${{ matrix.style }}
         run: python pipeline/story_handoff.py prepare --style "${{ matrix.style }}" script.json script.json
-      - name: Render ${{ matrix.style }} video
-        run: NODE_PATH=$PWD/engine/node_modules PARALLEL=4 bash pipeline/make_video.sh script.json out-${{ matrix.style }}.mp4
-      - name: Compress for Telegram
-        run: ffmpeg -y -i out-${{ matrix.style }}.mp4 -c:v libx264 -b:v 2200k -preset veryfast -c:a aac -b:a 128k tg-${{ matrix.style }}.mp4
+      - name: Stitch ${{ matrix.style }} video
+        run: PHASE=stitch bash pipeline/make_video.sh script.json out-${{ matrix.style }}.mp4
       - name: Upload video artifact
         uses: actions/upload-artifact@v4
         with:
@@ -143,32 +228,20 @@ jobs:
             out-${{ matrix.style }}.mp4
             script.json
           retention-days: 3
-      - name: Send to Telegram
+      - name: Send to Telegram (size-safe)
         if: env.TG_TOKEN != '' && env.TG_CHAT_ID != ''
-        env:
-          TG_TOKEN: ${{ secrets.TG_TOKEN }}
-          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
-        run: |
-          # Caption ends with exactly one repo line (Repo: bhajhonny/Autosport-s-);
-          # other text is truncated (UTF-16-aware) to Telegram's 1024-char
-          # caption limit, never the repo line. Self-contained inline logic
-          # mirroring pipeline/telegram_caption.py so this workflow works
-          # whether or not that helper has landed on the checked-out branch.
-          CAP=$(python -c "import json; d=json.load(open('script.json',encoding='utf-8')); repo='Repo: bhajhonny/Autosport-s-'; base='['+'${{ matrix.style }}'+'] '+d.get('title','AutoShorts V2')+'\n\n'+d.get('description',''); base='\n'.join(l for l in base.split('\n') if l.strip()!=repo).strip('\n'); body=base.encode('utf-16-le')[:2*(1024-len(repo)-1)].decode('utf-16-le','ignore').rstrip(); print((body+'\n'+repo) if body else repo)")
-          SIZE=$(stat -c%s tg-${{ matrix.style }}.mp4)
-          if [ "$SIZE" -gt 49000000 ]; then echo "Compressed video exceeds Telegram's 50 MB limit"; exit 1; fi
-          curl --fail --silent --show-error -F chat_id="$TG_CHAT_ID" -F document=@tg-${{ matrix.style }}.mp4 --form-string caption="$CAP" "https://api.telegram.org/bot$TG_TOKEN/sendDocument"
+        run: python pipeline/telegram_send.py out-${{ matrix.style }}.mp4 --script script.json --style "${{ matrix.style }}"
 
-  # Single state writer: history comes only from the write-story job, so
-  # parallel renders can never race on state files.
+  # Single state writer: history comes only from the write-story job.
   save-history:
-    needs: [write-story, make]
-    if: always() && needs.write-story.result == 'success' && needs.make.result != 'cancelled'
+    needs: [write-story, stitch]
+    if: always() && needs.write-story.result == 'success' && needs.stitch.result != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - name: Download story history
+        uses: actions/download-artifact@v4
         with:
           name: history-shared
           path: history-download
