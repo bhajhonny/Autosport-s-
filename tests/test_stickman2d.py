@@ -17,6 +17,15 @@ class TestStickman2d(unittest.TestCase):
         self.assertEqual((b["set"], b["mood"], b["voice"]),
                          ("street", "dusk", "n"))
         self.assertEqual(b["A"], {"pose": "talk", "e": "neutral"})
+    def test_english_script_falls_back_to_hindi_builtin(self):
+        # Hindi-only: an English fresh story is never rendered.
+        script = s.ensure_hindi_script(
+            {"title": "In this world", "lang": "en", "beats": [
+                {"text": "Every lie made a cloud appear."}]}, topic="bus")
+        self.assertIn("बस", script["title"])
+        for b in script["beats"]:
+            self.assertTrue(any("\u0900" <= c <= "\u097f" for c in b["text"]))
+            self.assertFalse(any("a" <= c.lower() <= "z" for c in b["text"]))
     def test_estimate_words_covers_span(self):
         words = s.estimate_words("एक दो तीन चार", 1.0, 2.0)
         self.assertEqual(len(words), 4)

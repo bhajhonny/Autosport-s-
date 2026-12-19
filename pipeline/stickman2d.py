@@ -15,9 +15,16 @@ Usage:
   python3 pipeline/stickman2d.py --script script.json --out out.mp4
   python3 pipeline/stickman2d.py --topic lantern --no-tts --out sample.mp4
 Telegram delivery is pipeline/telegram_send.py (size-safe, Repo line).
+
+Hindi-only: a --script that is English / non-Devanagari (e.g. a fresh
+LLM story that ignored the Hindi prompt) is NEVER rendered -- it is
+replaced by a built-in Hindi story (see pipeline/hindi_guard.py), so an
+English video cannot reach Telegram from this format.
 """
 import argparse, asyncio, hashlib, json, math, os, random, subprocess, sys, tempfile, wave
 from datetime import date
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from hindi_guard import script_hindi_errors  # noqa: E402
 
 W, H, FPS = 720, 1280, 24
 SETS = {"square", "class", "bed", "street", "tower", "forest", "rooftop", "beach"}
@@ -129,6 +136,34 @@ def normalize_script(raw):
     return {"title": str((raw or {}).get("title") or "हिंदी कहानी"),
             "description": str((raw or {}).get("description") or ""),
             "characters": chars, "beats": beats}
+
+def ensure_hindi_script(raw, topic=""):
+    """Normalise a script, enforcing Hindi-only.
+
+    Returns the normalised script when title/description/every beat is
+    Devanagari Hindi; otherwise logs why and returns a built-in Hindi
+    story from the fallback pool. English is never rendered (and so
+    never reaches Telegram) -- the fallback is a Hindi video, not a
+    failed run with nothing to review.
+    """
+    try:
+        script = normalize_script(raw)
+    except Exception as e:
+        print(f"[stickman2d] script unusable ({e}); "
+              "using built-in Hindi story")
+        return pick_builtin(topic)
+    errors = script_hindi_errors(script)
+    # normalize_script drops `lang`; check the raw one too, so a script
+    # labelled English cannot sneak Hindi-looking beats past the gate.
+    if isinstance(raw, dict) and raw.get("lang") is not None \
+            and str(raw["lang"]).lower() not in ("hi", "hindi", "hin"):
+        errors = [f"lang: {raw['lang']!r} is not 'hi'"] + errors
+    if errors:
+        print("[stickman2d] REJECTED non-Hindi script: "
+              + "; ".join(errors[:5])
+              + " -- using built-in Hindi story instead")
+        return pick_builtin(topic)
+    return script
 
 def pick_builtin(topic=""):
     if topic:
@@ -728,6 +763,9 @@ def _frame_bytes(f):
                         _WORKER["total"]).tobytes()
 
 def render(script, out, use_tts=True, fps=FPS):
+    # Last gate before pixels/TTS: even a direct render() caller cannot
+    # produce an English stickman2d video.
+    script = ensure_hindi_script(script)
     with tempfile.TemporaryDirectory(prefix="stickman2d-") as td:
         wav, total = build_audio(script, td, use_tts=use_tts)
         frames = int(total * fps)
@@ -773,7 +811,7 @@ def main(argv=None):
     args = p.parse_args(argv)
     if args.script:
         with open(args.script, encoding="utf-8") as f:
-            script = normalize_script(json.load(f))
+            script = ensure_hindi_script(json.load(f), topic=args.topic)
     else:
         script = pick_builtin(args.topic)
     if args.dump_script:
