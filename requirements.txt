@@ -5,5 +5,8 @@ numpy
 requests
 google-api-python-client
 google-auth
+# Cinematic 2D stickman format (pipeline/stickman2d.py)
+pillow
+edge-tts
 # Only needed locally for pipeline/get_youtube_token.py (one-time setup)
 google-auth-oauthlib
