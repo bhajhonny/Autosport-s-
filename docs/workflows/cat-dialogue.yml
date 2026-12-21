@@ -1,0 +1,53 @@
+name: Blue cat Hindi dialogue (~50s)
+
+# Prepared in docs/ because the Muse GitHub App cannot write
+# .github/workflows/* (no Workflows permission). Install via the web
+# UI as .github/workflows/cat-dialogue.yml -- see
+# docs/five-styles-schedule.md. Draft to Telegram only; no publish.
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Built-in topic (blank = daily rotation)"
+        type: choice
+        options: ["", machhli, doodh, ghanti, patang]
+        default: ""
+  schedule:
+    - cron: "30 14 * * *"  # 20:00 IST daily (five-styles schedule)
+concurrency:
+  group: cat-dialogue
+  cancel-in-progress: false
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TG_TOKEN: ${{ secrets.TG_TOKEN }}
+      TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+      DEFAULT_LANGUAGE: hi
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install deps + Devanagari font
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core > /dev/null
+          pip install -q pillow numpy soundfile requests edge-tts
+      - name: Validate dialogue scripts + unit tests
+        env:
+          CAT_DIALOGUE_FRAME_TEST: "1"
+        run: |
+          python3 pipeline/cat_dialogue.py --check
+          python3 -m unittest tests.test_cat_dialogue -v
+      - name: Render blue-cat Hindi dialogue
+        run: python3 pipeline/cat_dialogue.py --topic "${{ inputs.topic }}" --out out-cat-dialogue.mp4 --dump-script used-script.json
+      - name: Send to Telegram (size-safe, Hindi-gated, Repo line)
+        run: python3 pipeline/telegram_send.py out-cat-dialogue.mp4 --script used-script.json --style cat_dialogue
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cat-dialogue
+          path: |
+            out-cat-dialogue.mp4
+            used-script.json

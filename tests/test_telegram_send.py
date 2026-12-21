@@ -123,5 +123,22 @@ class SendVideoTest(unittest.TestCase):
         self.assertEqual(methods, ["sendMessage"])
 
 
+class CatDialogueHindiGateTest(unittest.TestCase):
+    def test_cat_dialogue_requires_hindi_script(self):
+        # The blue-cat dialogue format is Hindi-only like stickman2d:
+        # no script (or an English one) must never reach Telegram.
+        with self.assertRaises(ValueError):
+            ts.assert_stickman_hindi(None, "cat_dialogue")
+        fd, path = tempfile.mkstemp(suffix=".json")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write('{"title": "Cat story", "beats": '
+                        '[{"text": "Where is my fish?"}]}')
+            with self.assertRaises(ValueError):
+                ts.assert_stickman_hindi(path, "cat_dialogue")
+        finally:
+            os.unlink(path)
+
+
 if __name__ == "__main__":
     unittest.main()

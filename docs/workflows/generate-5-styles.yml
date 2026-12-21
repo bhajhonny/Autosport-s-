@@ -1,0 +1,266 @@
+name: AutoShorts V2 — 3 visual styles
+
+on:
+  schedule:
+    # Five-styles schedule (docs/five-styles-schedule.md): one style
+    # per slot instead of all three at once. Cron is UTC; IST = UTC+5:30.
+    - cron: "30 2 * * *" # 08:00 IST -> roblox
+    - cron: "30 5 * * *" # 11:00 IST -> cartoon
+    - cron: "30 8 * * *" # 14:00 IST -> stickman
+  workflow_dispatch:
+    inputs:
+      language:
+        description: "Story language"
+        required: true
+        default: "hi"
+        type: choice
+        options: [en, hi]
+      style:
+        description: "Which visual styles to render"
+        required: true
+        default: "all"
+        type: choice
+        options: [all, roblox, cartoon, stickman]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: autoshorts-v2-generate
+  cancel-in-progress: false
+
+env:
+  # 720x1280 native canvas at 24 fps (was 1080x1920 at 30 fps).
+  RENDER_FPS: "24"
+  RENDER_DPR: "1"
+  SEG_FRAMES: "240"
+  RENDER_SHARDS: "4"
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  # The story is written ONCE here. This is the only job that calls an LLM.
+  write-story:
+    name: Write story (once, shared by all styles)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      LANGUAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.language || vars.DEFAULT_LANGUAGE || 'hi' }}
+      VIDEO_STYLE: ${{ github.event_name == 'schedule' && (github.event.schedule == '30 5 * * *' && 'cartoon' || github.event.schedule == '30 8 * * *' && 'stickman' || 'roblox') || (inputs.style != 'all' && inputs.style || 'roblox') }}
+      STYLES: ${{ github.event_name == 'schedule' && (github.event.schedule == '30 5 * * *' && 'cartoon' || github.event.schedule == '30 8 * * *' && 'stickman' || 'roblox') || (inputs.style != 'all' && inputs.style || 'roblox,cartoon,stickman') }}
+      STORY_STAGGER_SECONDS: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Write unique story
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+          GEMINI_API_KEY_3: ${{ secrets.GEMINI_API_KEY_3 }}
+          GROQ_API_KEY_2: ${{ secrets.GROQ_API_KEY_2 }}
+          GROQ_API_KEY_3: ${{ secrets.GROQ_API_KEY_3 }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          XAI_API_KEY_2: ${{ secrets.XAI_API_KEY_2 }}
+          XAI_API_KEY_3: ${{ secrets.XAI_API_KEY_3 }}
+        run: python pipeline/write_story.py script.json
+      - name: Record story in every selected style's history
+        run: python pipeline/story_handoff.py fanout-history --styles "$STYLES" --script script.json
+      - name: Upload shared story script
+        uses: actions/upload-artifact@v4
+        with:
+          name: story-script
+          path: script.json
+          if-no-files-found: error
+          retention-days: 3
+      - name: Upload story history
+        uses: actions/upload-artifact@v4
+        with:
+          name: history-shared
+          path: |
+            state/past_titles_*.json
+            state/past_concepts_*.json
+          if-no-files-found: ignore
+          retention-days: 1
+
+  # Voice/music/timeline are identical for every style, so they are made
+  # ONCE here (previously 3x, inside each style's render job). This job
+  # also emits the style x shard render matrix.
+  prepare-audio:
+    name: Voice + music (once) and render plan
+    needs: write-story
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      styles: ${{ steps.plan.outputs.styles }}
+    env:
+      STYLES: ${{ github.event_name == 'schedule' && (github.event.schedule == '30 5 * * *' && 'cartoon' || github.event.schedule == '30 8 * * *' && 'stickman' || 'roblox') || (inputs.style != 'all' && inputs.style || 'roblox,cartoon,stickman') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Cache Kokoro model
+        uses: actions/cache@v4
+        with:
+          path: |
+            engine/kokoro.onnx
+            engine/voices.bin
+          key: kokoro-model-v1
+      - name: Install Python dependencies
+        run: pip install kokoro-onnx soundfile numpy
+      - name: Download shared story script
+        uses: actions/download-artifact@v4
+        with:
+          name: story-script
+      - name: Generate voice, music and timeline
+        run: PHASE=audio bash pipeline/make_video.sh script.json unused.mp4
+      - name: Build shard matrix
+        id: plan
+        run: |
+          echo "matrix=$(python pipeline/render_plan.py --story engine/story.json --styles "$STYLES" --shards "$RENDER_SHARDS")" >> "$GITHUB_OUTPUT"
+          echo "styles=$(python -c "import json,os;print(json.dumps(os.environ['STYLES'].split(',')))")" >> "$GITHUB_OUTPUT"
+      - name: Upload shared audio and timeline
+        uses: actions/upload-artifact@v4
+        with:
+          name: audio-shared
+          path: |
+            script.json
+            engine/story.json
+            engine/audio.wav
+          if-no-files-found: error
+          retention-days: 3
+
+  # Segments are independent, so each style is sharded across 4 runners
+  # (12 jobs for 3 styles) instead of rendering 68-88 min on one runner.
+  render-shard:
+    name: Render ${{ matrix.style }} shard ${{ matrix.shard }}
+    needs: prepare-audio
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix: ${{ fromJSON(needs.prepare-audio.outputs.matrix) }}
+    env:
+      VIDEO_STYLE: ${{ matrix.style }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Cache npm and Playwright browser
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.cache/ms-playwright
+          key: render-deps-${{ runner.os }}-${{ hashFiles('engine/package.json') }}
+          restore-keys: |
+            render-deps-${{ runner.os }}-
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-noto-core
+      - name: Install browser dependencies
+        run: cd engine && npm install && npx playwright install --with-deps chromium
+      - name: Download shared timeline
+        uses: actions/download-artifact@v4
+        with:
+          name: audio-shared
+      - name: Render shard segments
+        env:
+          SEGMENTS: ${{ matrix.segments }}
+          PARALLEL: "2"
+        run: NODE_PATH=$PWD/engine/node_modules PHASE=render bash pipeline/make_video.sh script.json unused.mp4
+      - name: Upload segment shard
+        uses: actions/upload-artifact@v4
+        with:
+          name: segs-${{ matrix.style }}-${{ matrix.shard }}
+          path: engine/seg*.mp4
+          if-no-files-found: error
+          retention-days: 3
+
+  # One stitch job per style: concat segments + shared audio, upload the
+  # full-quality artifact, then send a Telegram-safe copy (step-down
+  # compression in pipeline/telegram_send.py; size can no longer fail
+  # the run, and the caption keeps its Repo: line).
+  stitch:
+    name: Stitch + Telegram ${{ matrix.style }}
+    needs: [prepare-audio, render-shard]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        style: ${{ fromJSON(needs.prepare-audio.outputs.styles) }}
+    env:
+      VIDEO_STYLE: ${{ matrix.style }}
+      TG_TOKEN: ${{ secrets.TG_TOKEN }}
+      TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install Python dependencies
+        run: pip install requests
+      - name: Download shared audio and timeline
+        uses: actions/download-artifact@v4
+        with:
+          name: audio-shared
+      - name: Download all segment shards
+        uses: actions/download-artifact@v4
+        with:
+          pattern: segs-${{ matrix.style }}-*
+          path: engine
+          merge-multiple: true
+      - name: Stamp script for ${{ matrix.style }}
+        run: python pipeline/story_handoff.py prepare --style "${{ matrix.style }}" script.json script.json
+      - name: Stitch ${{ matrix.style }} video
+        run: PHASE=stitch bash pipeline/make_video.sh script.json out-${{ matrix.style }}.mp4
+      - name: Upload video artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: autoshorts-${{ matrix.style }}
+          path: |
+            out-${{ matrix.style }}.mp4
+            script.json
+          retention-days: 3
+      - name: Send to Telegram (size-safe)
+        if: env.TG_TOKEN != '' && env.TG_CHAT_ID != ''
+        run: python pipeline/telegram_send.py out-${{ matrix.style }}.mp4 --script script.json --style "${{ matrix.style }}"
+
+  # Single state writer: history comes only from the write-story job.
+  save-history:
+    needs: [write-story, stitch]
+    if: always() && needs.write-story.result == 'success' && needs.stitch.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download story history
+        uses: actions/download-artifact@v4
+        with:
+          name: history-shared
+          path: history-download
+      - name: Merge generated title history
+        run: |
+          mkdir -p state
+          find history-download -name 'past_titles_*.json' -exec cp {} state/ \; || true
+          find history-download -name 'past_concepts_*.json' -exec cp {} state/ \; || true
+          git config user.name "AutoShorts Bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add state
+          git commit -m "Update AutoShorts V2 story history" || exit 0
+          for attempt in 1 2 3; do
+            if git push; then exit 0; fi
+            echo "push failed (attempt $attempt); rebasing and retrying"
+            git pull --rebase || true
+          done
+          git push
