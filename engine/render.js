@@ -29,11 +29,12 @@ if(!todo.length)process.exit(0);
   p.on('pageerror',e=>console.log('PAGE ERROR',e.message.slice(0,300)));p.on('console',m=>{if(m.type()==='error')console.log('CONSOLE',m.text().slice(0,200))});p.on('requestfailed',r=>console.log('REQ FAILED',r.url()));
   const style=process.env.VIDEO_STYLE||'roblox';await p.goto(`http://localhost:8124/index.html?dpr=${DPR}&shadow=${SHADOW}&style=${encodeURIComponent(style)}`);
   await p.waitForFunction('window.ready===true',null,{timeout:900000});
+  const cdp=await p.context().newCDPSession(p);
   for(const seg of todo){
     const a=seg*SL,z=Math.min(N,a+SL),out=`seg${String(seg).padStart(2,'0')}.mp4`,t0=Date.now();
-    const f=spawn('ffmpeg',['-v','error','-y','-f','image2pipe','-framerate',String(FPS),'-c:v','mjpeg','-i','-','-vf','scale=720:1280,format=yuv420p','-c:v','libx264','-crf','19','-preset','veryfast','-pix_fmt','yuv420p',`tmp_${out}`]);
+    const f=spawn('ffmpeg',['-v','error','-y','-threads','0','-f','image2pipe','-framerate',String(FPS),'-c:v','mjpeg','-i','-','-vf','scale=720:1280,format=yuv420p','-c:v','libx264','-crf','19','-preset','veryfast','-threads','0','-pix_fmt','yuv420p',`tmp_${out}`]);
     let ffErr=null;f.on('error',e=>{ffErr=e});f.stdin.on('error',e=>{ffErr=ffErr||e});
-    for(let i=a;i<z;i++){await p.evaluate(t=>window.renderAt(t),i/FPS);const buf=await p.screenshot({type:'jpeg',quality:JQ});if(!f.stdin.write(buf))await new Promise(r=>f.stdin.once('drain',r));}
+    for(let i=a;i<z;i++){await p.evaluate(t=>window.renderAt(t),i/FPS);const {data}=await cdp.send('Page.captureScreenshot',{format:'jpeg',quality:JQ,optimizeForSpeed:true});const buf=Buffer.from(data,'base64');if(!f.stdin.write(buf))await new Promise(r=>f.stdin.once('drain',r));}
     f.stdin.end();
     const code=await new Promise(r=>f.on('close',r));
     if(ffErr)throw ffErr;
